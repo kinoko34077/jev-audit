@@ -389,8 +389,9 @@ def _git_candidates(
         if _excluded_directory_for_name(name) is not None:
             continue
         path = root / name
-        if path.is_symlink():
-            skipped_paths["symlink_change"].append(name)
+        boundary_reason = _path_boundary_reason(path, root)
+        if boundary_reason:
+            skipped_paths[boundary_reason].append(name)
         elif path.is_file():
             result.append(path)
         elif name not in deleted_names:
@@ -437,6 +438,23 @@ def _walk_candidates(root: Path) -> tuple[list[Path], tuple[str, ...]]:
             if not path.is_symlink():
                 candidates.append(path)
     return candidates, tuple(sorted(excluded_directories))
+
+
+def _path_boundary_reason(path: Path, root: Path) -> str | None:
+    """Reject resolved escapes and aliases before collecting file content."""
+    try:
+        path.relative_to(root)
+        if path.is_symlink():
+            return "symlink_change"
+        resolved = path.resolve()
+        resolved.relative_to(root)
+    except ValueError:
+        return "outside_root"
+    except (OSError, RuntimeError):
+        return "unreadable"
+    if resolved != path:
+        return "symlink_change"
+    return None
 
 
 def _skip_reason(path: Path, root: Path, max_file_bytes: int) -> str | None:
@@ -545,6 +563,13 @@ def scan_directory(root: Path, options: ScanOptions) -> ScanResult:
                 skipped_paths[reason].append(rel)
             if reason == "sensitive":
                 sensitive_paths.append(rel)
+            continue
+
+        # Recheck after metadata inspection. This is not an atomic OS sandbox.
+        boundary_reason = _path_boundary_reason(path, root)
+        if boundary_reason:
+            skipped[boundary_reason] += 1
+            skipped_paths[boundary_reason].append(rel)
             continue
 
         try:

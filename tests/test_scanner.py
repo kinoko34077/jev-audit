@@ -10,6 +10,31 @@ from jev_audit.scanner import ScanOptions, _git_change_by_path, _parse_git_patch
 
 
 class ScannerTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("git"), "git is required for this test")
+    def test_git_tracked_child_under_replaced_directory_is_excluded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            root = base / "repo"
+            root.mkdir()
+            outside = base / "outside"
+            outside.mkdir()
+            folder = root / "tracked"
+            folder.mkdir()
+            (folder / "file.txt").write_text("original", encoding="utf-8")
+            (root / "normal.txt").write_text("normal", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            shutil.rmtree(folder)
+            (outside / "file.txt").write_text("SYNTHETIC_OUTSIDE_MARKER", encoding="utf-8")
+            try:
+                folder.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"directory symlink unavailable: {exc}")
+            result = scan_directory(root, ScanOptions())
+            self.assertEqual({item.path for item in result.files}, {"normal.txt"})
+            self.assertIn("tracked/file.txt", result.skipped_paths_by_reason["outside_root"])
+            self.assertNotIn("SYNTHETIC_OUTSIDE_MARKER", repr(result))
+
     def test_sensitive_and_binary_are_not_uploaded(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

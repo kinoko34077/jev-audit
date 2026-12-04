@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 import sys
 
@@ -13,7 +12,7 @@ from .auditor import (
 )
 from .profiles import available_profiles
 from .observability import record_completed_audit
-from .reporting import format_report, write_json
+from .reporting import format_json, format_report, write_json
 from .runtime_bridge import run_audit
 
 
@@ -93,15 +92,16 @@ def main(argv: list[str] | None = None) -> int:
 
     record_completed_audit(report, surface="cli")
 
+    saved_json = None
     if args.save:
         try:
-            write_json(report, args.save)
+            saved_json = write_json(report, args.save)
         except Exception as exc:
             print(f"ERROR: could not save report: {exc}", file=sys.stderr)
             return 2
 
     if args.json:
-        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        print(saved_json if saved_json is not None else format_json(report))
     else:
         print(format_report(report))
 

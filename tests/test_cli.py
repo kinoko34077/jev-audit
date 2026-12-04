@@ -1,9 +1,12 @@
 import io
+import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from jev_audit import cli
+from jev_audit import cli, reporting
 from jev_audit.runtime_bridge import RuntimeDependencyError
 
 
@@ -52,6 +55,52 @@ class CLITests(unittest.TestCase):
         self.assertEqual(exit_code, 2)
         self.assertIn("ERROR: could not save report: disk full", error_output.getvalue())
         self.assertNotIn("Traceback", error_output.getvalue())
+
+    def test_json_output_and_save_share_one_render_and_preserve_output_modes(self):
+        data = {"overall": {"status": "review"}, "paths": ["日本語.py"], "usage": None}
+        expected = json.dumps(data, ensure_ascii=False, indent=2)
+        for save, as_json in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(save=save, as_json=as_json), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "nested" / "report.json"
+                report = Mock(status="review")
+                report.to_dict.return_value = data
+                args = [".", "--fail-on", "review"]
+                if save:
+                    args.extend(["--save", str(path)])
+                if as_json:
+                    args.append("--json")
+                output = io.StringIO()
+                with patch.object(cli, "run_audit", return_value=report), patch.object(
+                    cli, "record_completed_audit"
+                ), patch.object(cli, "format_report", return_value="text report"), patch.object(
+                    reporting.json, "dumps", wraps=json.dumps
+                ) as dumps, redirect_stdout(output):
+                    exit_code = cli.main(args)
+
+                self.assertEqual(exit_code, 1)
+                self.assertEqual(report.to_dict.call_count, int(save or as_json))
+                self.assertEqual(dumps.call_count, int(save or as_json))
+                self.assertEqual(output.getvalue(), (expected if as_json else "text report") + "\n")
+                self.assertEqual(path.exists(), save)
+                if save:
+                    self.assertEqual(path.read_text(encoding="utf-8"), expected)
+
+    def test_combined_json_save_failure_never_prints_report(self):
+        report = Mock(status="clear")
+        report.to_dict.return_value = {"status": "clear"}
+        output, errors = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "existing-directory"
+            target.mkdir()
+            with patch.object(cli, "run_audit", return_value=report), patch.object(
+                cli, "record_completed_audit"
+            ), redirect_stdout(output), redirect_stderr(errors):
+                exit_code = cli.main([".", "--save", str(target), "--json"])
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("ERROR: could not save report:", errors.getvalue())
+        report.to_dict.assert_called_once_with()
 
     def test_runtime_dependency_failure_is_explicit_exit_two(self):
         error_output = io.StringIO()

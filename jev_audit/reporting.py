@@ -152,9 +152,12 @@ def format_report(report: AuditReport) -> str:
     return "\n".join(lines)
 
 
-def write_json(report: AuditReport, path: Path) -> None:
+def format_json(report: AuditReport) -> str:
+    return json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
+
+
+def write_json(report: AuditReport, path: Path) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(report.to_dict(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    rendered = format_json(report)
+    path.write_text(rendered, encoding="utf-8")
+    return rendered

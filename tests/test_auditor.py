@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from jev_audit.auditor import _batch_state, audit_directory
+from jev_audit.auditor import _batch_state, _coverage, audit_directory
 from jev_audit.models import (
     AuditProfile,
     AuditRule,
@@ -19,6 +19,45 @@ from jev_audit.jev_gateway import estimate_question_overhead
 
 
 class AuditorTests(unittest.TestCase):
+    def test_coverage_uses_one_pass_and_matches_previous_totals(self):
+        class CountedFiles(tuple):
+            iterations = 0
+
+            def __iter__(self):
+                self.iterations += 1
+                return super().__iter__()
+
+        samples = (
+            FileSnapshot("a.py", "日本", 2, 8, True, "差分"),
+            FileSnapshot("b.py", "abc", 3, 3, False),
+            FileSnapshot("c.py", "", 0, 0, False, "変更"),
+        )
+        for source in ((), samples[:1], samples):
+            with self.subTest(size=len(source)):
+                files = CountedFiles(source)
+                scan = ScanResult("root", files, {"binary": 2}, (), {},
+                                  excluded_directories=("excluded",))
+                coverage = _coverage(scan)
+                self.assertEqual(files.iterations, 1)
+                content = sum(item.chars for item in source)
+                original = sum(item.original_chars for item in source)
+                change = sum(len(item.change) for item in source)
+                self.assertEqual(coverage, {
+                    "files_scanned": len(source),
+                    "file_entries_skipped": 2,
+                    "files_skipped": 2,
+                    "files_considered": len(source) + 2,
+                    "files_truncated": sum(1 for item in source if item.truncated),
+                    "excluded_directory_count": 1,
+                    "sent_chars": content + change,
+                    "original_chars": original + change,
+                    "content_sent_chars": content,
+                    "content_original_chars": original,
+                    "change_chars": change,
+                    "char_coverage": (content + change) / (original + change)
+                    if original + change else None,
+                })
+
     def test_batch_state_only_contains_files(self):
         batch = Batch(
             index=1,

@@ -111,9 +111,12 @@ def _audit_batches(
 
 
 def _coverage(scan: Any) -> dict[str, Any]:
-    content_sent_chars = sum(item.chars for item in scan.files)
-    content_original_chars = sum(item.original_chars for item in scan.files)
-    change_chars = sum(len(item.change) for item in scan.files)
+    content_sent_chars = content_original_chars = change_chars = files_truncated = 0
+    for item in scan.files:
+        content_sent_chars += item.chars
+        content_original_chars += item.original_chars
+        change_chars += len(item.change)
+        files_truncated += bool(item.truncated)
     sent_chars = content_sent_chars + change_chars
     original_chars = content_original_chars + change_chars
     files_skipped = sum(scan.skipped_counts.values())
@@ -123,7 +126,7 @@ def _coverage(scan: Any) -> dict[str, Any]:
         # Backward-compatible alias; this counts enumerated file entries only.
         "files_skipped": files_skipped,
         "files_considered": len(scan.files) + files_skipped,
-        "files_truncated": sum(1 for item in scan.files if item.truncated),
+        "files_truncated": files_truncated,
         "excluded_directory_count": len(scan.excluded_directories),
         "sent_chars": sent_chars,
         "original_chars": original_chars,
@@ -243,7 +246,7 @@ def audit_directory(
         raise ValueError(
             f"max_files exceeded: {len(scan.files)} auditable files > {max_files}"
         )
-    sent_chars = sum(item.chars + len(item.change) for item in scan.files)
+    sent_chars = coverage["sent_chars"]
     if max_total_chars is not None and sent_chars > max_total_chars:
         raise ValueError(
             f"max_total_chars exceeded: {sent_chars} sent characters > {max_total_chars}"

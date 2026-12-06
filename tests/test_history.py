@@ -98,6 +98,29 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(state.next_fixture_index, 2)
             self.assertEqual(state.recent_scores, (100, None))
 
+    def test_history_stops_decoding_after_latest_ten_valid_observations(self):
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.jsonl"
+            records = [
+                {"benchmark": {"fixture_id": FIXTURE_IDS[i % 3],
+                               "score": (100, 0, None)[i % 3]}}
+                for i in range(200)
+            ]
+            lines = [json.dumps(row) for row in records]
+            lines.extend(["bad json",
+                          json.dumps({"benchmark": {"fixture_id": None, "score": None}}),
+                          json.dumps({"benchmark": {"fixture_id": FIXTURE_IDS[0], "score": False}})])
+            path.write_text("\n".join(lines), encoding="utf-8")
+            # The forward reader's result depends only on the latest ten valid rows.
+            expected = tuple(row["benchmark"]["score"] for row in records[-10:])
+            with patch("jev_audit.history.json.loads", wraps=json.loads) as loads:
+                state = read_history_state(path, FIXTURE_IDS)
+            self.assertEqual(state.recent_scores, expected)
+            self.assertEqual(state.next_fixture_index, 2)
+            self.assertEqual(loads.call_count, 13)
+
     def test_append_writes_exactly_one_jsonl_record(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "nested" / "history.jsonl"

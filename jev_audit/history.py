@@ -47,7 +47,8 @@ def read_history_state(
     indexes = {fixture_id: index for index, fixture_id in enumerate(fixture_ids)}
     scores: list[int | None] = []
     last_index: int | None = None
-    for line in _read_tail(Path(path)).splitlines():
+    # Only the most recent valid observations affect rotation and the window.
+    for line in reversed(_read_tail(Path(path)).splitlines()):
         try:
             record = json.loads(line)
         except (json.JSONDecodeError, TypeError):
@@ -65,12 +66,15 @@ def read_history_state(
         score = benchmark["score"]
         if score is not None and (type(score) is not int or score not in (0, 100)):
             continue
-        last_index = indexes[fixture_id]
+        if last_index is None:
+            last_index = indexes[fixture_id]
         scores.append(score)
+        if len(scores) >= ROLLING_WINDOW:
+            break
     next_index = 0 if last_index is None or not fixture_ids else (last_index + 1) % len(fixture_ids)
     return HistoryState(
         next_fixture_index=next_index,
-        recent_scores=tuple(scores[-ROLLING_WINDOW:]),
+        recent_scores=tuple(reversed(scores)),
     )
 
 
